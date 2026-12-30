@@ -1,5 +1,5 @@
 import { modelFor, providerFor, type IntegrationConfig } from './config'
-import { messageText, reasoningParams } from './providerQuirks'
+import { callLimits, messageText, reasoningParams } from './providerQuirks'
 
 /**
  * CV tailoring over any OpenAI-compatible chat endpoint.
@@ -272,8 +272,13 @@ export async function tailorCv(
     }
   }
 
+  // Thirty seconds for every model but one: see `callLimits`.
+  const limits = callLimits(baseUrl, model, {
+    timeoutMs: TAILOR_TIMEOUT_MS,
+    maxReplyTokens: MAX_REPLY_TOKENS,
+  })
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? TAILOR_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? limits.timeoutMs)
   const doFetch = options.fetchImpl ?? fetch
 
   const letter = input.kind === 'cover_letter'
@@ -330,7 +335,7 @@ export async function tailorCv(
         // A CEILING, NOT A TARGET -- see `MAX_REPLY_TOKENS`. Generation is
         // roughly linear in output tokens, so the honest way to make this
         // finish sooner is to ask for less of it.
-        max_tokens: MAX_REPLY_TOKENS,
+        max_tokens: limits.maxReplyTokens,
         // JUDGEMENT, BUT NOT THE KIND REASONING TOKENS BUY. What may be
         // claimed is a rule in the prompt, and what is missing arrives already
         // computed in `missingKeywords` -- so a chain of thought here mostly

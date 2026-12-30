@@ -8,10 +8,10 @@
 
 export type ReasoningEffort = 'low' | 'medium' | 'high'
 
-function isMistral(baseUrl: string): boolean {
+function isHost(baseUrl: string, domain: string): boolean {
   try {
     const host = new URL(baseUrl).hostname
-    return host === 'mistral.ai' || host.endsWith('.mistral.ai')
+    return host === domain || host.endsWith(`.${domain}`)
   } catch {
     return false
   }
@@ -37,12 +37,39 @@ export function reasoningParams(
   effort: ReasoningEffort | undefined
 ): { reasoning_effort?: ReasoningEffort | 'none' } {
   if (!effort) return {}
-  if (!isMistral(baseUrl)) return { reasoning_effort: effort }
+  if (!isHost(baseUrl, 'mistral.ai')) return { reasoning_effort: effort }
   if (/^mistral-large/i.test(model)) return { reasoning_effort: effort }
   if (/^mistral-(medium|small)/i.test(model)) {
     return { reasoning_effort: effort === 'high' ? 'high' : 'none' }
   }
   return {}
+}
+
+export interface CallLimits {
+  timeoutMs: number
+  maxReplyTokens: number
+}
+
+/**
+ * How long to wait and how much to accept, for this provider and model.
+ *
+ * ONE EXCEPTION, AND IT IS A MODEL, NOT A NEW DEFAULT (Gabe, 2026-12-30:
+ * "give me the glm 5.3 free"). The caller's own limits are deliberate and
+ * short; this model cannot meet them. OpenRouter publishes about 44 tokens a
+ * second for it and 3.5 seconds to the first one, so a full answer of 1,200
+ * tokens lands around the thirty-second mark before any thinking is counted.
+ *
+ * IT ALWAYS THINKS, even at `low`, and the thinking spends the same ceiling as
+ * the answer. A ceiling sized for the answer alone cuts the JSON short, which
+ * costs the whole run. 4,000 is about what 90 seconds can produce.
+ *
+ * Only the free version: nothing here has been measured against the paid one.
+ */
+export function callLimits(baseUrl: string, model: string, usual: CallLimits): CallLimits {
+  if (isHost(baseUrl, 'openrouter.ai') && /^z-ai\/glm-5\.3:free$/i.test(model)) {
+    return { timeoutMs: 90_000, maxReplyTokens: 4_000 }
+  }
+  return usual
 }
 
 /**
