@@ -1,12 +1,14 @@
 'use client'
 
-import { createContext, useContext, useEffect, useRef, useState, ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, ReactNode } from 'react'
 import { User, Session } from '@supabase/supabase-js'
 import { hasValidSupabaseConfig, supabase, supabaseConfigError } from '@/lib/supabase'
 import { clearStoredSession } from '@/lib/supabaseSession'
 import { currentEnvSource, readSupabaseConfig } from '@/lib/env'
 import { normalizeEmail } from '@/lib/credentials'
 import { ExistingAccountError } from '@/lib/existingAccount'
+import { isIdleExpired, markActivity } from '@/lib/idleSession'
+import { useIdleTimeout } from '@/hooks/useIdleTimeout'
 
 /**
  * Turns a Supabase auth error into an Error with a usable message.
@@ -69,6 +71,12 @@ interface AuthContextType {
   sessionExpired: boolean
   /** Clears `sessionExpired` once the app has told the user about it. */
   acknowledgeSessionExpiry: () => void
+  /**
+   * True once five minutes without activity ended the session (Gabe,
+   * 2026-12-30). Separate from `sessionExpired` because the reason is known
+   * and the screen says it: see `IdleSignedOutScreen`.
+   */
+  idleSignedOut: boolean
   signIn: (email: string, password: string) => Promise<void>
   signUp: (email: string, password: string) => Promise<void>
   signOut: () => Promise<SignOutResult>
@@ -124,6 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true)
   const [signingOut, setSigningOut] = useState(false)
   const [sessionExpired, setSessionExpired] = useState(false)
+  const [idleSignedOut, setIdleSignedOut] = useState(false)
   /**
    * Whether a session has EVER been seen in this provider's lifetime.
    *
@@ -142,6 +151,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * which would report every sign-out as an expiry.
    */
   const signingOutRef = useRef(false)
+  /** An idle sign-out is in flight, so it is not started twice. */
+  const endingIdleRef = useRef(false)
+
+  /**
+   * End the session because nobody has been here for five minutes.
+   *
+   * THE SCREEN CHANGES FIRST, then the server is told: what is on display is
+   * the thing being protected, and it must not wait on a network call.
+   *
+   * `scope: 'local'` ends THIS browser's session only. The default ends every
+   * device's, and a laptop left idle is no reason to sign out the phone in
+   * somebody's hand.
+   */
+  const endIdleSession = useCallback(async () => {
+    setIdleSignedOut(true)
+    setSessionExpired(false)
+    setSession(null)
+    setUser(null)
+    setLoading(false)
+    if (endingIdleRef.current) return
+    endingIdleRef.current = true
+    try {
+      await supabase.auth.signOut({ scope: 'local' })
+    } catch (err) {
+      console.warn('Could not tell the server about an idle sign-out', err)
+    } finally {
+      // The same guarantee `signOut` makes: gone from this browser whatever
+      // the server said. Skipped if somebody has signed in again meanwhile.
+      if (isIdleExpired()) clearStoredSession(supabaseUrl)
+      endingIdleRef.current = false
+    }
+  }, [])
+
+  useIdleTimeout(!!user, () => void endIdleSession())
 
   useEffect(() => {
     /**
@@ -183,6 +226,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // was one" half. Without this a token that dies moments after load
         // would be indistinguishable from never having signed in.
         if (session) hadSession.current = true
+        // Left open or closed for longer than the limit, then loaded again.
+        // Checked BEFORE the user is set, so no private screen flashes past.
+        if (session && isIdleExpired()) {
+          void endIdleSession()
+          return
+        }
         setSession(session)
         setUser(session?.user ?? null)
       })
@@ -213,7 +262,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         the deliberate case and miss a real one.
       */
       if (hadSession.current && !signingOutRef.current && !session) {
-        setSessionExpired(true)
+        // Another tab may be the one that timed out. The shared clock says so,
+        // and this tab then gives the same reason rather than a vaguer one.
+        if (isIdleExpired()) setIdleSignedOut(true)
+        else setSessionExpired(true)
+      }
+      /*
+        A SESSION ARRIVING AFTER THE LIMIT IS NOT A SIGN-IN. Waking a laptop
+        makes supabase-js refresh its token, and that event would otherwise
+        put the private screen back. Real sign-ins stamp the clock first, so
+        they never reach this.
+      */
+      if (session && isIdleExpired()) {
+        hadSession.current = true
+        // Deferred: supabase-js holds its lock while this callback runs, and
+        // calling back into auth from inside it can deadlock.
+        setTimeout(() => {
+          if (active) void endIdleSession()
+        }, 0)
+        return
       }
       if (session) {
         hadSession.current = true
@@ -221,6 +288,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // notice when somebody signs back in, without the dialog having to
         // reach into auth to do it.
         setSessionExpired(false)
+        setIdleSignedOut(false)
       }
 
       setSession(session)
@@ -233,12 +301,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       active = false
       subscription.unsubscribe()
     }
-  }, [])
+  }, [endIdleSession])
 
   const signIn = async (email: string, password: string) => {
     if (!hasValidSupabaseConfig) {
       throw new Error(supabaseConfigError || 'Supabase is not configured')
     }
+    // Signing in is activity. Stamped before the call, because the session
+    // event fires during it and is judged against this clock.
+    markActivity()
     // Normalised at the boundary, so Gabe@x.com and gabe@x.com are one
     // identity rather than two rows -- see lib/credentials.
     const { error } = await supabase.auth.signInWithPassword({
@@ -296,6 +367,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!hasValidSupabaseConfig) {
       throw new Error(supabaseConfigError || 'Supabase is not configured')
     }
+    markActivity()
     // `type: 'signup'` and not 'email': they are different flows, and using
     // the wrong one rejects a perfectly good code.
     const { error } = await supabase.auth.verifyOtp({
@@ -333,6 +405,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!hasValidSupabaseConfig) {
       throw new Error(supabaseConfigError || 'Supabase is not configured')
     }
+    markActivity()
     // `type: 'recovery'`, not 'signup' and not 'email'. They are three
     // different flows and the wrong one rejects a perfectly good code.
     const { error } = await supabase.auth.verifyOtp({
@@ -431,6 +504,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signingOut,
         sessionExpired,
         acknowledgeSessionExpiry: () => setSessionExpired(false),
+        idleSignedOut,
         signIn,
         signUp,
         verifySignUpOtp,

@@ -498,10 +498,18 @@ to be: `config push` sends the whole file in one request, so the block was not
 failing alone — it was taking the Brevo SMTP switch, the site URL and the OTP
 expiry down with it.
 
-**Do not answer this with a client-side idle timer.** A timeout the client
-enforces is one that anyone who does not run the client skips, which makes it a
-UX affordance wearing a security label — the same objection this document
-already makes about `lib/authRateLimit`.
+**There is a client-side idle timer (2026-12-30, at Gabe's request), and it does
+not close this gap.** After five minutes with no pointer, key, wheel or touch in
+any tab, `AuthContext` ends that browser's session and `IdleSignOutGate`
+replaces the page with a screen that says so. The clock is a timestamp in
+`localStorage` (`src/lib/idleSession.ts`), compared rather than counted down, so
+a laptop that slept or a tab reopened later is signed out before anything
+private is drawn.
+
+What it protects is an unattended screen. What it does not protect is a stolen
+token: a timeout the client enforces is one that anyone who does not run the
+client skips, and if every tab is closed the session stays valid on the server
+until the app is next opened. This section stays open for that reason.
 
 The two honest ways forward, neither free and unsupported at once:
 
