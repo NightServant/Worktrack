@@ -55,9 +55,10 @@ export interface CallLimits {
 /**
  * How long to wait and how much to accept, for this provider and model.
  *
- * ONE EXCEPTION, AND IT IS A MODEL, NOT A NEW DEFAULT (Gabe, 2026-12-30:
- * "give me the glm 5.3 free"). The caller's own limits are deliberate and
- * short; this model cannot meet them. OpenRouter publishes about 44 tokens a
+ * TWO EXCEPTIONS, EACH ONE MODEL ON ONE HOST, NOT A NEW DEFAULT. The caller's
+ * own limits are deliberate and short; these two cannot meet them.
+ *
+ * FREE GLM 5.3 (Gabe, 2026-12-30: "give me the glm 5.3 free"). OpenRouter publishes about 44 tokens a
  * second for it and 3.5 seconds to the first one, so a full answer of 1,200
  * tokens lands around the thirty-second mark before any thinking is counted.
  *
@@ -70,10 +71,18 @@ export interface CallLimits {
  * Two more tries, because every refusal still counts against the fifty a day.
  *
  * Only the free version: nothing here has been measured against the paid one.
+ *
+ * GPT-OSS 120B ON CLOUDFLARE ran past thirty seconds in production the same
+ * day. The model is quick elsewhere, so this is the host: published reports run
+ * from about 60 tokens a second to single calls of over a minute. Only the wait
+ * changes. The reply ceiling was sized for this very model and still fits.
  */
 export function callLimits(baseUrl: string, model: string, usual: CallLimits): CallLimits {
   if (isHost(baseUrl, 'openrouter.ai') && /^z-ai\/glm-5\.3:free$/i.test(model)) {
     return { timeoutMs: 90_000, maxReplyTokens: 4_000, busyWaitsMs: [5_000, 15_000] }
+  }
+  if (isHost(baseUrl, 'api.cloudflare.com') && /^@cf\/openai\/gpt-oss-120b$/i.test(model)) {
+    return { ...usual, timeoutMs: 90_000 }
   }
   return usual
 }

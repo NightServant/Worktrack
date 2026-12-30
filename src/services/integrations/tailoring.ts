@@ -294,7 +294,7 @@ export async function tailorCv(
     }
   }
 
-  // Thirty seconds for every model but one: see `callLimits`.
+  // Thirty seconds for every model but two: see `callLimits`.
   const limits = callLimits(baseUrl, model, {
     timeoutMs: TAILOR_TIMEOUT_MS,
     maxReplyTokens: MAX_REPLY_TOKENS,

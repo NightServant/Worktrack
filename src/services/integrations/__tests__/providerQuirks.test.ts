@@ -105,10 +105,12 @@ describe('all three clients speak to Mistral', () => {
   })
 })
 
-describe('the one slow model', () => {
+describe('the slow models', () => {
   const OPENROUTER = 'https://openrouter.ai/api/v1'
   const GLM = 'z-ai/glm-5.3:free'
   const GROQ = 'https://api.groq.com/openai/v1'
+  const CLOUDFLARE = 'https://api.cloudflare.com/client/v4/accounts/abc123/ai/v1'
+  const CF_OSS = '@cf/openai/gpt-oss-120b'
   const input = { cvText: 'I built sites.', jobDescription: 'Build sites.' }
 
   /** A provider that never answers, and rejects the way `fetch` does when cut off. */
@@ -124,19 +126,24 @@ describe('the one slow model', () => {
 
   afterEach(() => vi.useRealTimers())
 
-  it('changes the limits for free GLM 5.3 and for nothing else', () => {
+  it('changes the limits for the two slow ones and for nothing else', () => {
     const usual = { timeoutMs: 1, maxReplyTokens: 2, busyWaitsMs: [] }
     expect(callLimits(OPENROUTER, GLM, usual)).toEqual({
       timeoutMs: 90_000,
       maxReplyTokens: 4_000,
       busyWaitsMs: [5_000, 15_000],
     })
+    // Only the wait: its reply ceiling and its single try stay the caller's.
+    expect(callLimits(CLOUDFLARE, CF_OSS, usual)).toEqual({ ...usual, timeoutMs: 90_000 })
     for (const [host, model] of [
       [OPENROUTER, 'z-ai/glm-5.3'],
       [OPENROUTER, 'openai/gpt-oss-120b'],
       [GROQ, 'openai/gpt-oss-120b'],
       ['https://notopenrouter.ai/api/v1', GLM],
       ['not a url', GLM],
+      [CLOUDFLARE, '@cf/openai/gpt-oss-20b'],
+      [GROQ, CF_OSS],
+      ['https://api.cloudflare.com.example.test/v1', CF_OSS],
     ]) {
       expect(callLimits(host, model, usual)).toBe(usual)
     }
@@ -144,6 +151,7 @@ describe('the one slow model', () => {
 
   it.each([
     [GLM, OPENROUTER, 90_000],
+    [CF_OSS, CLOUDFLARE, 90_000],
     ['openai/gpt-oss-120b', GROQ, 30_000],
   ])('waits for %s as long as it needs and no longer', async (model, host, limit) => {
     vi.useFakeTimers()
