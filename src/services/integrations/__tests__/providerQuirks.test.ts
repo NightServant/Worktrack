@@ -125,8 +125,12 @@ describe('the one slow model', () => {
   afterEach(() => vi.useRealTimers())
 
   it('changes the limits for free GLM 5.3 and for nothing else', () => {
-    const usual = { timeoutMs: 1, maxReplyTokens: 2 }
-    expect(callLimits(OPENROUTER, GLM, usual)).toEqual({ timeoutMs: 90_000, maxReplyTokens: 4_000 })
+    const usual = { timeoutMs: 1, maxReplyTokens: 2, busyWaitsMs: [] }
+    expect(callLimits(OPENROUTER, GLM, usual)).toEqual({
+      timeoutMs: 90_000,
+      maxReplyTokens: 4_000,
+      busyWaitsMs: [5_000, 15_000],
+    })
     for (const [host, model] of [
       [OPENROUTER, 'z-ai/glm-5.3'],
       [OPENROUTER, 'openai/gpt-oss-120b'],
@@ -175,6 +179,71 @@ describe('the one slow model', () => {
       max_tokens: 4_000,
       reasoning_effort: 'low',
       response_format: { type: 'json_object' },
+    })
+  })
+
+  describe('when it is refused', () => {
+    const refused = (headers: Record<string, string> = {}) =>
+      new Response('{"error":{"code":429,"message":"Provider returned error"}}', {
+        status: 429,
+        headers,
+      })
+    const answered = () =>
+      new Response(
+        JSON.stringify({ choices: [{ message: { content: '{"summary":"ok","suggestions":[]}' } }] }),
+        { status: 200 }
+      )
+
+    const run = async (replies: Response[], model = GLM, host = OPENROUTER) => {
+      vi.useFakeTimers({ now: Date.UTC(2026, 11, 30, 13) })
+      const fetchImpl = vi.fn(async () => replies.shift()!)
+      const pending = tailorCv(input, {
+        config: config(model, host),
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      })
+      await vi.runAllTimersAsync()
+      return { result: await pending, calls: fetchImpl.mock.calls.length, waited: Date.now() - Date.UTC(2026, 11, 30, 13) }
+    }
+
+    it('tries again by itself while the shared host is full', async () => {
+      const { result, calls, waited } = await run([refused(), refused(), answered()])
+      expect(result).toMatchObject({ ok: true, summary: 'ok' })
+      expect([calls, waited]).toEqual([3, 20_000])
+    })
+
+    it('stops after two more tries and says whose limit it was', async () => {
+      const { result, calls } = await run([refused(), refused(), refused(), answered()])
+      expect(calls).toBe(3)
+      expect(result).toMatchObject({
+        reason: 'rate-limit',
+        message: expect.stringMatching(/full right now.*not your own limit/i),
+      })
+    })
+
+    it('waits as long as the host asks, and not at all when that is too long', async () => {
+      expect((await run([refused({ 'retry-after': '12' }), answered()])).waited).toBe(12_000)
+      vi.useRealTimers()
+      expect((await run([refused({ 'retry-after': '60' }), answered()])).calls).toBe(1)
+    })
+
+    it.each([
+      ['the day', Date.UTC(2026, 11, 31), /used up.*midnight UTC/i],
+      ['the minute', Date.UTC(2026, 11, 30, 13, 1), /try again in a minute/i],
+    ])('does not spend another try on its own quota for %s', async (_name, reset, message) => {
+      const { result, calls } = await run([
+        refused({ 'x-ratelimit-reset': String(reset) }),
+        answered(),
+      ])
+      expect(calls).toBe(1)
+      expect(result).toMatchObject({ reason: 'rate-limit', message: expect.stringMatching(message) })
+    })
+
+    it('leaves every other provider answering as it did', async () => {
+      const { result, calls } = await run([refused(), answered()], 'openai/gpt-oss-120b', GROQ)
+      expect(calls).toBe(1)
+      expect(result).toMatchObject({
+        message: 'The free tier is rate-limited right now. Try again in a minute.',
+      })
     })
   })
 })

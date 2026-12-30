@@ -48,6 +48,8 @@ export function reasoningParams(
 export interface CallLimits {
   timeoutMs: number
   maxReplyTokens: number
+  /** How long to pause before each new try when a shared free host is full. */
+  busyWaitsMs: readonly number[]
 }
 
 /**
@@ -63,13 +65,30 @@ export interface CallLimits {
  * the answer. A ceiling sized for the answer alone cuts the JSON short, which
  * costs the whole run. 4,000 is about what 90 seconds can produce.
  *
+ * IT IS ALSO REFUSED MORE OFTEN. One host serves the free version to everybody,
+ * so a 429 usually means that host is full, not that this account did anything.
+ * Two more tries, because every refusal still counts against the fifty a day.
+ *
  * Only the free version: nothing here has been measured against the paid one.
  */
 export function callLimits(baseUrl: string, model: string, usual: CallLimits): CallLimits {
   if (isHost(baseUrl, 'openrouter.ai') && /^z-ai\/glm-5\.3:free$/i.test(model)) {
-    return { timeoutMs: 90_000, maxReplyTokens: 4_000 }
+    return { timeoutMs: 90_000, maxReplyTokens: 4_000, busyWaitsMs: [5_000, 15_000] }
   }
   return usual
+}
+
+/**
+ * When this account's own free quota comes back, or null if a 429 was not that.
+ *
+ * OpenRouter sends `X-RateLimit-Reset`, in milliseconds since the epoch, on its
+ * own per-minute and per-day limits and never for a provider that is full
+ * (openrouter.ai/docs/api_reference/errors-and-debugging, 2026-12-30). So the
+ * header alone says whether trying again can help.
+ */
+export function quotaResetsAt(headers: Headers): number | null {
+  const at = Number(headers.get('x-ratelimit-reset'))
+  return Number.isFinite(at) && at > 0 ? at : null
 }
 
 /**

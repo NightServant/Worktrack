@@ -1,5 +1,5 @@
 import { modelFor, providerFor, type IntegrationConfig } from './config'
-import { callLimits, messageText, reasoningParams } from './providerQuirks'
+import { callLimits, messageText, quotaResetsAt, reasoningParams } from './providerQuirks'
 
 /**
  * CV tailoring over any OpenAI-compatible chat endpoint.
@@ -126,6 +126,28 @@ const MAX_REPLY_TOKENS = 2_500
  * one that reads a whole CV and a whole posting before it writes a word.
  */
 const TAILOR_TIMEOUT_MS = 30_000
+
+/** A try begun later than this would rarely finish before the deadline. */
+const LAST_RETRY_MS = 45_000
+
+/**
+ * What to tell the reader about a 429.
+ *
+ * A FULL HOST AND A SPENT QUOTA NEED DIFFERENT ADVICE: one clears in minutes,
+ * the other at midnight UTC. Only a model with `busyWaitsMs` is known to say
+ * which it was, so every other provider keeps the general sentence.
+ */
+function rateLimitMessage(response: Response, sharedHost: boolean): string {
+  const general = 'The free tier is rate-limited right now. Try again in a minute.'
+  if (!sharedHost) return general
+  const resetsAt = quotaResetsAt(response.headers)
+  if (resetsAt === null) {
+    return 'The free GLM service is full right now. This is not your own limit. Try again in a few minutes.'
+  }
+  return resetsAt - Date.now() > 2 * 60_000
+    ? "Today's free GLM runs are used up. They come back at midnight UTC."
+    : general
+}
 
 /**
  * The instruction. Kept as a constant so it is reviewable and diffable rather
@@ -276,6 +298,7 @@ export async function tailorCv(
   const limits = callLimits(baseUrl, model, {
     timeoutMs: TAILOR_TIMEOUT_MS,
     maxReplyTokens: MAX_REPLY_TOKENS,
+    busyWaitsMs: [],
   })
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? limits.timeoutMs)
@@ -320,7 +343,8 @@ export async function tailorCv(
     .join('\n\n')
 
   try {
-    const response = await doFetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    const started = Date.now()
+    const post = () => doFetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       signal: controller.signal,
       headers: {
@@ -368,6 +392,17 @@ export async function tailorCv(
       }),
     })
 
+    let response = await post()
+    for (const pause of limits.busyWaitsMs) {
+      if (response.status !== 429 || quotaResetsAt(response.headers) !== null) break
+      // The host's own advice wins when it asks for longer.
+      const asked = Number(response.headers.get('retry-after')) * 1000 || 0
+      const wait = Math.max(pause, asked)
+      if (Date.now() - started + wait > LAST_RETRY_MS) break
+      await new Promise((resolve) => setTimeout(resolve, wait))
+      response = await post()
+    }
+
     if (response.status === 401 || response.status === 403) {
       return { ok: false, reason: 'auth', message: 'The tailoring provider rejected the API key.' }
     }
@@ -377,7 +412,7 @@ export async function tailorCv(
       return {
         ok: false,
         reason: 'rate-limit',
-        message: 'The free tier is rate-limited right now. Try again in a minute.',
+        message: rateLimitMessage(response, limits.busyWaitsMs.length > 0),
       }
     }
     if (!response.ok) {
