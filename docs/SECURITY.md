@@ -501,7 +501,8 @@ expiry down with it.
 **There is a client-side idle timer (2026-12-30, at Gabe's request), and it does
 not close this gap.** After five minutes with no pointer, key, wheel or touch in
 any tab, `AuthContext` ends that browser's session and `IdleSignOutGate`
-replaces the page with a screen that says so. The clock is a timestamp in
+replaces the page with a screen that says so; a dialog in the last minute offers
+to stay. The clock is a timestamp in
 `localStorage` (`src/lib/idleSession.ts`), compared rather than counted down, so
 a laptop that slept or a tab reopened later is signed out before anything
 private is drawn.

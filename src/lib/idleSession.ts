@@ -11,6 +11,8 @@
  */
 
 export const IDLE_LIMIT_MS = 5 * 60_000
+/** How long before the limit the "still there?" dialog appears. */
+export const IDLE_WARNING_MS = 60_000
 
 const KEY = 'worktrack:last-activity'
 

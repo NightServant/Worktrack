@@ -129,7 +129,7 @@ describe('signing out an idle session', () => {
     'starts the five minutes again on %s',
     async (event) => {
       await open()
-      await wait(4 * MINUTE)
+      await wait(3 * MINUTE)
       fireEvent[event](document.body)
       await wait(4 * MINUTE)
       expect(screen.getByText('PRIVATE ROWS')).toBeInTheDocument()
@@ -140,9 +140,9 @@ describe('signing out an idle session', () => {
 
   it('does not count the app scrolling itself', async () => {
     await open()
-    await wait(4 * MINUTE)
+    await wait(3 * MINUTE)
     fireEvent.scroll(document.body)
-    await wait(MINUTE)
+    await wait(2 * MINUTE)
     expect(loggedOut()).toBeInTheDocument()
   })
 
@@ -152,6 +152,73 @@ describe('signing out an idle session', () => {
     await wait(10 * MINUTE)
     expect(loggedOut()).not.toBeInTheDocument()
     expect(signOutFn).not.toHaveBeenCalled()
+  })
+})
+
+describe('the warning in the last minute', () => {
+  const warning = () => screen.queryByRole('alertdialog', { name: 'still there?' })
+
+  it('appears at four minutes and counts down to the sign-out', async () => {
+    await open()
+    await wait(4 * MINUTE - 1)
+    expect(warning()).not.toBeInTheDocument()
+    await wait(1)
+    expect(warning()).toHaveTextContent('60 seconds')
+    await wait(59_000)
+    expect(warning()).toHaveTextContent('1 second ')
+    await wait(1_000)
+    expect(warning()).not.toBeInTheDocument()
+    expect(loggedOut()).toBeInTheDocument()
+  })
+
+  it('gives a full five minutes to somebody who stays', async () => {
+    await open()
+    await wait(4.5 * MINUTE)
+    fireEvent.click(screen.getByRole('button', { name: 'stay signed in' }))
+    await wait(0)
+    expect(warning()).not.toBeInTheDocument()
+    await wait(4 * MINUTE - 1)
+    expect(warning()).not.toBeInTheDocument()
+    await wait(MINUTE + 1)
+    expect(loggedOut()).toBeInTheDocument()
+  })
+
+  it('stays on Escape, without the dialog underneath hearing it', async () => {
+    // That dialog may be a half-filled form, and Escape would close it.
+    const underneath = vi.fn()
+    document.addEventListener('keydown', underneath)
+    await open()
+    await wait(4 * MINUTE)
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    await wait(0)
+    document.removeEventListener('keydown', underneath)
+    expect(warning()).not.toBeInTheDocument()
+    expect(underneath).not.toHaveBeenCalled()
+    expect(screen.getByText('PRIVATE ROWS')).toBeInTheDocument()
+  })
+
+  it('does not vanish under a hand reaching for the button', async () => {
+    await open()
+    await wait(4 * MINUTE)
+    fireEvent.pointerMove(document.body)
+    await wait(1_000)
+    expect(warning()).toBeInTheDocument()
+  })
+
+  it('goes away when another tab is used', async () => {
+    await open()
+    await wait(4 * MINUTE)
+    localStorage.setItem(STAMP, String(Date.now()))
+    await wait(1_000)
+    expect(warning()).not.toBeInTheDocument()
+  })
+
+  it('cannot renew a session that ran out while it was up', async () => {
+    await open()
+    await wait(4 * MINUTE)
+    sleep(30 * MINUTE)
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'stay signed in' })))
+    expect(loggedOut()).toBeInTheDocument()
   })
 })
 

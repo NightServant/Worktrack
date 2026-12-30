@@ -77,6 +77,9 @@ interface AuthContextType {
    * and the screen says it: see `IdleSignedOutScreen`.
    */
   idleSignedOut: boolean
+  /** True for the last minute before that, while `stayActive` can stop it. */
+  idleWarning: boolean
+  stayActive: () => void
   signIn: (email: string, password: string) => Promise<void>
   signUp: (email: string, password: string) => Promise<void>
   signOut: () => Promise<SignOutResult>
@@ -184,7 +187,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  useIdleTimeout(!!user, () => void endIdleSession())
+  const { warning: idleWarning, stay: stayActive } = useIdleTimeout(
+    !!user,
+    () => void endIdleSession()
+  )
 
   useEffect(() => {
     /**
@@ -505,6 +511,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         sessionExpired,
         acknowledgeSessionExpiry: () => setSessionExpired(false),
         idleSignedOut,
+        idleWarning,
+        stayActive,
         signIn,
         signUp,
         verifySignUpOtp,

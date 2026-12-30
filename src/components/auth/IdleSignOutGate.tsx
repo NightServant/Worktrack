@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useAuth } from '@/contexts/AuthContext'
 import { Button } from '@/components/ui/button'
 import { StatusState } from '@/components/ui/status-state'
+import { IdleWarningDialog } from '@/components/auth/IdleWarningDialog'
 import { isPrivatePath } from '@/lib/authRoutes'
 import { clearStoredSession } from '@/lib/supabaseSession'
 import { currentEnvSource, readSupabaseConfig } from '@/lib/env'
@@ -21,8 +22,14 @@ import { currentEnvSource, readSupabaseConfig } from '@/lib/env'
  * also be idle on /privacy or halfway through a password reset.
  */
 export function IdleSignOutGate({ children }: { children: React.ReactNode }) {
-  const { idleSignedOut } = useAuth()
-  return idleSignedOut ? <IdleSignedOutScreen /> : <>{children}</>
+  const { idleSignedOut, idleWarning, stayActive } = useAuth()
+  if (idleSignedOut) return <IdleSignedOutScreen />
+  return (
+    <>
+      {children}
+      <IdleWarningDialog open={idleWarning} onStay={stayActive} />
+    </>
+  )
 }
 
 function IdleSignedOutScreen() {
