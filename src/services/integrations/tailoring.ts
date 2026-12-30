@@ -1,4 +1,5 @@
 import { modelFor, providerFor, type IntegrationConfig } from './config'
+import { messageText, reasoningParams } from './providerQuirks'
 
 /**
  * CV tailoring over any OpenAI-compatible chat endpoint.
@@ -341,7 +342,8 @@ export async function tailorCv(
         //
         // FLAT, NOT NESTED: Groq answers `reasoning: { effort }` with a 400,
         // which costs the whole call. See `llm.ts` for the measurement.
-        reasoning_effort: 'low',
+        // Mistral needs its own values: see `providerQuirks`.
+        ...reasoningParams(baseUrl, model, 'low'),
         // ASKED FOR, NOT HOPED FOR (2026-09-15). The prompt already says "JSON
         // only, no prose and no code fences", and the model mostly complies --
         // but "mostly" surfaced in production as "The model returned malformed
@@ -384,8 +386,8 @@ export async function tailorCv(
     const body = (await response.json()) as {
       choices?: { message?: { content?: unknown } }[]
     }
-    const content = body.choices?.[0]?.message?.content
-    if (typeof content !== 'string') {
+    const content = messageText(body.choices?.[0]?.message?.content)
+    if (content === null) {
       return { ok: false, reason: 'bad-response', message: 'The provider returned no message.' }
     }
     return parseTailoringReply(content)

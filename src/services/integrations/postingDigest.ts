@@ -1,4 +1,5 @@
 import { readIntegrationConfig, capabilitiesOf, modelFor, type IntegrationConfig } from './config'
+import { messageText, reasoningParams } from './providerQuirks'
 import { formatPostingText } from '../postingFormat'
 
 /**
@@ -709,7 +710,8 @@ export async function digestPosting(rawText: string, options: Options = {}): Pro
         //
         // FLAT, NOT NESTED: Groq answers `reasoning: { effort }` with a 400,
         // which costs the whole call. See `llm.ts` for the measurement.
-        reasoning_effort: 'low',
+        // Mistral needs its own values: see `providerQuirks`.
+        ...reasoningParams(baseUrl!, model!, 'low'),
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: formatted.slice(0, 16_000) },
@@ -719,8 +721,8 @@ export async function digestPosting(rawText: string, options: Options = {}): Pro
     if (!response.ok) return base
 
     const body = (await response.json()) as { choices?: { message?: { content?: unknown } }[] }
-    const content = body.choices?.[0]?.message?.content
-    if (typeof content !== 'string') return base
+    const content = messageText(body.choices?.[0]?.message?.content)
+    if (content === null) return base
 
     const raw = parseReply(content)
     if (!raw) return base

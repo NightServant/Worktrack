@@ -1,4 +1,5 @@
 import { modelFor, providerFor, type IntegrationConfig, type LlmTask } from './config'
+import { messageText, reasoningParams } from './providerQuirks'
 
 /**
  * One call to an OpenAI-compatible chat endpoint, answering with JSON.
@@ -149,7 +150,8 @@ export async function askForJson<T>(
         // `api.groq.com` with `openai/gpt-oss-120b` -- the flat OpenAI-style
         // key returned 200 on the same request. It is the spelling both the
         // providers this repo actually runs on accept.
-        ...(request.reasoningEffort ? { reasoning_effort: request.reasoningEffort } : {}),
+        // Mistral needs its own values: see `providerQuirks`.
+        ...reasoningParams(baseUrl, model, request.reasoningEffort),
         // ASKED FOR, NOT HOPED FOR (2026-09-15, and it is why this is shared).
         response_format: { type: 'json_object' },
         messages: [
@@ -181,8 +183,8 @@ export async function askForJson<T>(
     const body = (await response.json()) as {
       choices?: { message?: { content?: unknown } }[]
     }
-    const content = body.choices?.[0]?.message?.content
-    if (typeof content !== 'string' || !content.trim()) {
+    const content = messageText(body.choices?.[0]?.message?.content)
+    if (!content?.trim()) {
       return { ok: false, reason: 'bad-response', message: 'The model returned nothing.' }
     }
     return parseJsonReply<T>(content)
