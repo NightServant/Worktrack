@@ -18,11 +18,9 @@ const AtsDonut = dynamic(() => import('@/components/ui/ats-donut').then((m) => m
   ssr: false,
   loading: () => <LazyPanel height="h-40" label="the ATS score" />,
 })
-import { Button } from '@/components/ui/button'
 import { PanelSection } from '@/components/ui/panel-section'
 import { AtsTermChips, AtsVerdict } from '@/components/ui/ats-verdict'
 import { verdictFor } from '@/components/ui/ats-verdict-copy'
-import { CssSpinner } from '@/components/ui/css-spinner'
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion'
 import { authedFetch } from '@/lib/authedFetch'
 import { matchKeywords, type KeywordMatch } from '@/services/atsMatch'
@@ -34,6 +32,7 @@ import { LetterFitSection } from './LetterFitPanel'
 import { LetterAdvice } from './LetterCheckPane'
 import type { LetterReview } from './letterSuggestions'
 import { ApplicationPicker } from './ApplicationPicker'
+import { TailorAction } from './TailorAction'
 import { applySuggestions, tailoredTitle } from './applyTailoring'
 import { fillLetter, fillLetterText } from './fillLetter'
 
@@ -934,15 +933,16 @@ export function TailoringAnalysisRail({
           )}
         </p>
 
-        <Button
-          size="s"
-          className="w-fit"
-          onClick={() => void state.run()}
-          disabled={running || !state.description.trim()}
-        >
-          {running && <CssSpinner size={14} />}
-          {running ? 'tailoring' : `tailor this ${noun}`}
-        </Button>
+        <TailorAction
+          noun={noun}
+          running={running}
+          // Read off what the run has produced so far: an answer means the
+          // document is being written, an outcome means it has been.
+          phase={outcome ? 'done' : result ? 'saving' : 'writing'}
+          succeeded={!!result?.ok}
+          disabled={!state.description.trim()}
+          onStart={() => void state.run()}
+        />
 
         {!state.description.trim() && (
           <p className="text-body-s text-text-muted">needs a posting to tailor against.</p>
