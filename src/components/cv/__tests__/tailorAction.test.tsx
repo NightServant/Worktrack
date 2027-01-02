@@ -47,11 +47,12 @@ describe('the tailoring button turns into its progress', () => {
       'almost there',
     ])
     expect(percent()).toBeLessThanOrEqual(95)
-    // Seen as well as announced, with the fill cut at the same number.
-    expect(screen.getAllByText(`${percent()}%`)).toHaveLength(2)
-    expect(document.querySelector<HTMLElement>('[data-tailor-fill]')!.style.clipPath).toBe(
-      `inset(0 ${100 - percent()}% 0 0)`
-    )
+    // Seen as well as announced, with the fill cut at the same number, and the
+    // words beside the bar rather than on it.
+    const fill = document.querySelector<HTMLElement>('[data-tailor-fill]')!
+    expect(screen.getByText(`${percent()}%`)).toBeInTheDocument()
+    expect(fill.style.clipPath).toBe(`inset(0 ${100 - percent()}% 0 0)`)
+    expect(fill.parentElement).toHaveTextContent('')
   })
 
   it('says when it is saving, shows 100% for a moment, then gives the button back', () => {

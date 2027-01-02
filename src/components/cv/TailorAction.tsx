@@ -48,6 +48,7 @@ function TailorProgress({
 }) {
   const [elapsed, setElapsed] = React.useState(0)
   const reducedMotion = usePrefersReducedMotion()
+  const wordsRef = React.useRef<HTMLDivElement>(null)
   const barRef = React.useRef<HTMLDivElement>(null)
   const fillRef = React.useRef<HTMLDivElement>(null)
 
@@ -57,28 +58,34 @@ function TailorProgress({
     return () => clearInterval(timer)
   }, [])
 
-  // THE BUTTON BECOMES THE BAR: it opens from the button's own width, and the
-  // orange that was the whole button drains back to the start of the track.
+  // THE BUTTON BECOMES THE BAR: the orange block flattens into the thin line,
+  // widens to the column, and drains back to the start. The words fade in above.
   React.useLayoutEffect(() => {
     const bar = barRef.current
     if (reducedMotion || !buttonWidth || !bar?.animate) return
-    const timing = { duration: 350, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
-    const hidden = Math.max(0, bar.offsetWidth - buttonWidth)
-    bar.animate({ clipPath: [`inset(0 ${hidden}px 0 0 round 4px)`, 'inset(0 0 0 0 round 4px)'] }, timing)
-    fillRef.current?.animate({ clipPath: ['inset(0 0 0 0)', 'inset(0 100% 0 0)'] }, timing)
+    const timing = { duration: 450, easing: 'cubic-bezier(0.2, 0, 0, 1)' }
+    bar.animate(
+      [
+        { width: `${buttonWidth}px`, height: '32px' },
+        // The resting size as written in the classes, not as measured: a
+        // measurement taken while an earlier run is playing reads the button.
+        { width: '100%', height: '6px' },
+      ],
+      timing
+    )
+    fillRef.current?.animate(
+      { clipPath: ['inset(0 0 0 0)', 'inset(0 0 0 0)', 'inset(0 100% 0 0)'] },
+      timing
+    )
+    wordsRef.current?.animate({ opacity: [0, 1] }, { duration: 200, delay: 200, fill: 'backwards' })
   }, [buttonWidth, reducedMotion])
 
   const percent = percentAt(phase, elapsed)
   const step = stepAt(phase, percent, noun === 'CV' ? 'CV' : 'letter')
-  const words = (
-    <>
-      <span className="truncate">{step}</span>
-      <span className="tabular-nums">{percent}%</span>
-    </>
-  )
-  const row = 'flex h-full items-center justify-between gap-3 px-3 text-body-s font-medium'
 
   return (
+    // AS TALL AS THE BUTTON IT REPLACES (`h-8`): one line of words over a 6px
+    // bar, so nothing below it moves when a run starts or ends.
     <div
       ref={ref}
       tabIndex={-1}
@@ -88,22 +95,25 @@ function TailorProgress({
       aria-valuemax={100}
       aria-valuenow={percent}
       aria-valuetext={`${step}, ${percent}%`}
-      className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-default focus-visible:ring-offset-2 focus-visible:ring-offset-bg-canvas"
+      className="relative h-8 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-default focus-visible:ring-offset-2 focus-visible:ring-offset-bg-canvas"
     >
-      <div ref={barRef} className="relative h-8 overflow-hidden rounded-md bg-bg-inset text-text-primary">
-        <div className={row}>{words}</div>
-        {/* THE SAME WORDS AGAIN, IN THE BUTTON'S OWN COLOURS, cut off at the
-            percentage. Text crossing the edge of the fill stays readable on
-            both sides of it, which one colour could not manage. */}
+      <div
+        ref={wordsRef}
+        className="flex items-baseline justify-between gap-3 text-body-s font-medium text-text-primary"
+      >
+        <span className="truncate">{step}</span>
+        <span className="tabular-nums">{percent}%</span>
+      </div>
+      <div
+        ref={barRef}
+        className="absolute bottom-0 left-0 h-1.5 w-full overflow-hidden rounded-md bg-bg-inset"
+      >
         <div
           ref={fillRef}
-          aria-hidden="true"
           data-tailor-fill
           style={{ clipPath: `inset(0 ${100 - percent}% 0 0)` }}
-          className="absolute inset-0 bg-accent-default text-accent-on-accent transition-[clip-path] duration-500 ease-linear motion-reduce:transition-none"
-        >
-          <div className={row}>{words}</div>
-        </div>
+          className="h-full bg-accent-default transition-[clip-path] duration-500 ease-linear motion-reduce:transition-none"
+        />
       </div>
     </div>
   )
